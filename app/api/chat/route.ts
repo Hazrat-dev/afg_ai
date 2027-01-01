@@ -27,6 +27,11 @@ function getProviders(): Provider[] {
   // 1. Groq uses only its dedicated API key
   const groqKey = process.env.GROQ_API_KEY?.trim();
 
+console.log("Groq key diagnostic:", {
+  exists: Boolean(groqKey),
+  length: groqKey?.length || 0,
+  startsWithGsk: groqKey?.startsWith("gsk_") || false,
+});
   if (
     groqKey &&
     !groqKey.startsWith("{") &&
