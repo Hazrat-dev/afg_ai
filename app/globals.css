@@ -1,0 +1,13 @@
+@import "tailwindcss";
+:root { --bg:#f6f7fb; --panel:#14245c; --card:#fff; --ink:#0f1a3a; --line:#dde1ee; --lapis:#1f3a93; --gold:#c9a227; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0d1226; --panel:#090d1c; --card:#171e3a; --ink:#e8ebf7; --line:#2a3358; --lapis:#5573e0; color-scheme: dark; } }
+body { background:var(--bg); color:var(--ink); font-family:"Noto Sans","Noto Sans Arabic",system-ui,sans-serif; }
+.md { line-height:1.9; overflow-wrap:anywhere; }
+.md > * + * { margin-top:.75rem; }
+.md ul { list-style:disc; padding-inline-start:1.5rem; }
+.md ol { list-style:decimal; padding-inline-start:1.5rem; }
+.md h1,.md h2,.md h3 { font-weight:700; }
+.md pre { direction:ltr; text-align:left; overflow-x:auto; background:#090d1c; color:#e8ebf7; padding:1rem; border-radius:.5rem; }
+.md table { display:block; overflow-x:auto; }
+.md td,.md th { border:1px solid var(--line); padding:.25rem .75rem; }
+.md a { color:var(--lapis); text-decoration:underline; }
