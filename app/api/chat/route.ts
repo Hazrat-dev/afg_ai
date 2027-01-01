@@ -17,44 +17,81 @@ type Provider = {
   baseUrl: string;
   apiKey: string;
   model: string;
+  timeout: number;
 };
 
 function getProviders(): Provider[] {
+  const providers: Provider[] = [];
+
+  // Groq is tried first
+  const groqKey = process.env.GROQ_API_KEY;
+
+  if (groqKey) {
+    providers.push({
+      name: "Groq",
+      baseUrl: "https://api.groq.com/openai/v1",
+      apiKey: groqKey,
+      model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+      timeout: 15000,
+    });
+  }
+
+  // Other providers, including OpenRouter
   const raw = process.env.AI_PROVIDERS;
 
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
+
       if (Array.isArray(parsed)) {
-        return parsed
-          .filter((p) => p && p.enabled !== false)
-          .map((p) => ({
-            name: String(p.name || "AI provider"),
+        for (const p of parsed) {
+          if (!p || p.enabled === false) continue;
+
+          const provider: Provider = {
+            name: String(p.name || "Fallback"),
             baseUrl: String(p.baseUrl || "").replace(/\/+$/, ""),
             apiKey: String(p.apiKey || ""),
             model: String(p.model || ""),
-          }))
-          .filter((p) => p.baseUrl && p.apiKey && p.model);
+            timeout: 20000,
+          };
+
+          if (
+            provider.baseUrl &&
+            provider.apiKey &&
+            provider.model &&
+            !providers.some(
+              x => x.baseUrl === provider.baseUrl
+            )
+          ) {
+            providers.push(provider);
+          }
+        }
       }
     } catch {
       console.error("Invalid AI_PROVIDERS configuration");
     }
   }
 
-  const {
-    AI_API_KEY,
-    AI_MODEL,
-    AI_BASE_URL = "https://api.openai.com/v1",
-  } = process.env;
+  // Legacy provider fallback
+  if (!providers.length) {
+    const key = process.env.AI_API_KEY;
+    const model = process.env.AI_MODEL;
 
-  return AI_API_KEY && AI_MODEL
-    ? [{
-        name: "Default provider",
-        baseUrl: AI_BASE_URL.replace(/\/+$/, ""),
-        apiKey: AI_API_KEY,
-        model: AI_MODEL,
-      }]
-    : [];
+    if (key && model) {
+      providers.push({
+        name: "Default",
+        baseUrl: (
+          process.env.AI_BASE_URL ||
+          "https://api.openai.com/v1"
+        ).replace(/\/+$/, ""),
+        apiKey: key,
+        model,
+        timeout: 20000,
+      });
+    }
+  }
+
+  return providers;
 }
 
 const hits = new Map<string, { day: string; n: number }>();
@@ -64,41 +101,57 @@ export async function POST(req: Request) {
     const providers = getProviders();
 
     if (!providers.length) {
-      return new Response("AI provider is not configured.", { status: 503 });
+      return new Response("AI provider is not configured.", {
+        status: 503,
+      });
     }
 
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const ip =
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      "local";
+
     const day = new Date().toISOString().slice(0, 10);
     const current = hits.get(ip);
     const used = current?.day === day ? current.n : 0;
-    const limit = Math.max(1, Number(process.env.DAILY_LIMIT || 20));
+    const limit = Math.max(
+      1,
+      Number(process.env.DAILY_LIMIT || 20)
+    );
 
     if (used >= limit) {
-      return new Response("Daily limit reached.", { status: 429 });
+      return new Response("Daily limit reached.", {
+        status: 429,
+      });
     }
 
     const body = await req.json();
-    const messages = (Array.isArray(body?.messages) ? body.messages : [])
-      .filter((m: any) =>
-        (m?.role === "user" || m?.role === "assistant") &&
-        typeof m.content === "string" &&
-        m.content.trim()
+
+    const messages = (
+      Array.isArray(body?.messages) ? body.messages : []
+    )
+      .filter(
+        (m: any) =>
+          (m?.role === "user" || m?.role === "assistant") &&
+          typeof m.content === "string" &&
+          m.content.trim()
       )
-      .slice(-12)
+      .slice(-8)
       .map((m: any) => ({
         role: m.role,
-        content: m.content.slice(0, 6000),
+        content: m.content.slice(0, 4000),
       }));
 
     if (!messages.length) {
-      return new Response("No messages received.", { status: 400 });
+      return new Response("No messages received.", {
+        status: 400,
+      });
     }
 
     let lastError = "All AI providers failed.";
 
     for (const provider of providers) {
       try {
-        console.log("Trying AI provider:", provider.name, provider.model);
+        console.log("Trying:", provider.name, provider.model);
 
         const response = await fetch(
           `${provider.baseUrl}/chat/completions`,
@@ -111,33 +164,29 @@ export async function POST(req: Request) {
             body: JSON.stringify({
               model: provider.model,
               stream: false,
+              max_tokens: 1200,
               messages: [
                 { role: "system", content: SYSTEM },
                 ...messages,
               ],
             }),
-            signal: AbortSignal.timeout(50000),
+            signal: AbortSignal.timeout(provider.timeout),
           }
         );
 
-        const rawResponse = await response.text();
+        const result = await response.text();
 
         if (!response.ok) {
-          console.error("Provider HTTP error:", response.status, rawResponse.slice(0, 1500));
-          lastError = `Provider error ${response.status}: ${rawResponse.slice(0, 500)}`;
+          console.error(
+            provider.name,
+            response.status,
+            result.slice(0, 500)
+          );
+          lastError = `${provider.name} error: ${response.status}`;
           continue;
         }
 
-        let data: any;
-
-        try {
-          data = JSON.parse(rawResponse);
-        } catch {
-          console.error("Provider returned invalid JSON:", rawResponse.slice(0, 1000));
-          lastError = "Provider returned invalid JSON.";
-          continue;
-        }
-
+        const data = JSON.parse(result);
         let answer = data?.choices?.[0]?.message?.content;
 
         if (Array.isArray(answer)) {
@@ -147,13 +196,16 @@ export async function POST(req: Request) {
         }
 
         if (typeof answer !== "string" || !answer.trim()) {
-          console.error("Empty model response:", JSON.stringify(data).slice(0, 1500));
-          lastError = "The AI model returned an empty response.";
+          lastError = `${provider.name} returned an empty response.`;
           continue;
         }
 
-        hits.set(ip, { day, n: used + 1 });
-        console.log("AI response received successfully:", provider.name);
+        hits.set(ip, {
+          day,
+          n: used + 1,
+        });
+
+        console.log("Success:", provider.name);
 
         return new Response(answer, {
           status: 200,
@@ -162,18 +214,24 @@ export async function POST(req: Request) {
             "Cache-Control": "no-store",
           },
         });
-
       } catch (error) {
-        lastError = error instanceof Error ? error.message : "Unknown provider error";
-        console.error("Provider request failed:", provider.name, lastError);
+        lastError =
+          error instanceof Error
+            ? error.message
+            : "Unknown provider error";
+
+        console.error(provider.name, lastError);
       }
     }
 
-    console.error("All AI providers failed:", lastError);
-    return new Response(lastError, { status: 502 });
-
+    return new Response(lastError, {
+      status: 502,
+    });
   } catch (error) {
-    console.error("AFG AI route error:", error);
-    return new Response("Internal server error.", { status: 500 });
+    console.error("AFG AI error:", error);
+
+    return new Response("Internal server error.", {
+      status: 500,
+    });
   }
 }
