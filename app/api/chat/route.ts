@@ -1,4 +1,5 @@
-export const maxDuration = 60;
+
+export const maxDuration = 30;
 
 const SYSTEM = `You are AFG AI, the official AI assistant of the AFG AI platform, presented by Hazratullah Hakimi.
 
@@ -23,20 +24,26 @@ type Provider = {
 function getProviders(): Provider[] {
   const providers: Provider[] = [];
 
-  // Groq is tried first
-  const groqKey = process.env.GROQ_API_KEY;
+  // 1. Groq uses only its dedicated API key
+  const groqKey = process.env.GROQ_API_KEY?.trim();
 
-  if (groqKey) {
+  if (
+    groqKey &&
+    !groqKey.startsWith("{") &&
+    !groqKey.startsWith("[")
+  ) {
     providers.push({
       name: "Groq",
       baseUrl: "https://api.groq.com/openai/v1",
-      apiKey: groqKey,
-      model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+      apiKey: groqKey.replace(/^Bearer\s+/i, ""),
+      model:
+        process.env.GROQ_MODEL?.trim() ||
+        "llama-3.3-70b-versatile",
       timeout: 15000,
     });
   }
 
-  // Other providers, including OpenRouter
+  // 2. Load fallback providers such as OpenRouter
   const raw = process.env.AI_PROVIDERS;
 
   if (raw) {
@@ -47,35 +54,61 @@ function getProviders(): Provider[] {
         for (const p of parsed) {
           if (!p || p.enabled === false) continue;
 
-          const provider: Provider = {
-            name: String(p.name || "Fallback"),
-            baseUrl: String(p.baseUrl || "").replace(/\/+$/, ""),
-            apiKey: String(p.apiKey || ""),
-            model: String(p.model || ""),
-            timeout: 20000,
-          };
+          const name = String(p.name || "Fallback").trim();
 
+          const baseUrl = String(p.baseUrl || "")
+            .trim()
+            .replace(/\/+$/, "");
+
+          // Skip Groq here. It must use GROQ_API_KEY.
           if (
-            provider.baseUrl &&
-            provider.apiKey &&
-            provider.model &&
-            !providers.some(
-              x => x.baseUrl === provider.baseUrl
-            )
+            name.toLowerCase() === "groq" ||
+            baseUrl.toLowerCase().includes("api.groq.com")
           ) {
-            providers.push(provider);
+            console.log("Skipping duplicate Groq configuration.");
+            continue;
+          }
+
+          const apiKey = String(p.apiKey || "").trim();
+          const model = String(p.model || "").trim();
+
+          // Reject invalid provider configuration
+          if (
+            !baseUrl ||
+            !apiKey ||
+            !model ||
+            apiKey.startsWith("{") ||
+            apiKey.startsWith("[")
+          ) {
+            console.error("Skipping invalid provider:", name);
+            continue;
+          }
+
+          // Avoid duplicate providers
+          const exists = providers.some(
+            x => x.baseUrl.toLowerCase() === baseUrl.toLowerCase()
+          );
+
+          if (!exists) {
+            providers.push({
+              name,
+              baseUrl,
+              apiKey: apiKey.replace(/^Bearer\s+/i, ""),
+              model,
+              timeout: 20000,
+            });
           }
         }
       }
     } catch {
-      console.error("Invalid AI_PROVIDERS configuration");
+      console.error("Invalid AI_PROVIDERS configuration.");
     }
   }
 
-  // Legacy provider fallback
+  // 3. Legacy provider fallback
   if (!providers.length) {
-    const key = process.env.AI_API_KEY;
-    const model = process.env.AI_MODEL;
+    const key = process.env.AI_API_KEY?.trim();
+    const model = process.env.AI_MODEL?.trim();
 
     if (key && model) {
       providers.push({
@@ -113,6 +146,7 @@ export async function POST(req: Request) {
     const day = new Date().toISOString().slice(0, 10);
     const current = hits.get(ip);
     const used = current?.day === day ? current.n : 0;
+
     const limit = Math.max(
       1,
       Number(process.env.DAILY_LIMIT || 20)
@@ -149,6 +183,7 @@ export async function POST(req: Request) {
 
     let lastError = "All AI providers failed.";
 
+    // Try providers in order: Groq, then OpenRouter
     for (const provider of providers) {
       try {
         console.log("Trying:", provider.name, provider.model);
@@ -182,6 +217,7 @@ export async function POST(req: Request) {
             response.status,
             result.slice(0, 500)
           );
+
           lastError = `${provider.name} error: ${response.status}`;
           continue;
         }
