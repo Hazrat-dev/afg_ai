@@ -425,72 +425,89 @@ export default function Page() {
   }
 
   // Edit an uploaded image
-  async function editImageNow() {
-    if (!editFile || !editPrompt.trim() || editBusy) return;
+async function editImageNow() {
+  if (!editFile || !editPrompt.trim() || editBusy) return;
 
-    setEditBusy(true);
-    setNotice("");
-    setEditImage("");
+  setEditBusy(true);
+  setNotice("");
+  setEditImage("");
 
-    try {
-      const bitmap = await createImageBitmap(editFile);
-      const scale = Math.min(
-        512 / bitmap.width,
-        512 / bitmap.height,
-        1
-      );
+  let bitmap: ImageBitmap | null = null;
 
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  try {
+    bitmap = await createImageBitmap(editFile);
 
-      const ctx = canvas.getContext("2d");
+    // هر دو بُعد باید کمتر از 512 باشند.
+    const maxDimension = 480;
+    const scale = Math.min(
+      maxDimension / bitmap.width,
+      maxDimension / bitmap.height,
+      1
+    );
 
-      if (!ctx) {
-        bitmap.close();
-        throw new Error("Image processing failed.");
-      }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.floor(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.floor(bitmap.height * scale));
 
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close();
+    const ctx = canvas.getContext("2d");
 
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-          (b) =>
-            b
-              ? resolve(b)
-              : reject(new Error("Image conversion failed.")),
-          "image/jpeg",
-          0.9
-        );
-      });
-
-      const form = new FormData();
-      form.append("image", blob, "photo.jpg");
-      form.append("prompt", editPrompt.trim());
-
-      const r = await fetch("/api/edit-image", {
-        method: "POST",
-        body: form,
-      });
-
-      const d = await r.json();
-
-      if (!r.ok) {
-        throw new Error(d.error || "Image editing failed.");
-      }
-
-      if (!d.image) {
-        throw new Error("No edited image returned.");
-      }
-
-      setEditImage(d.image);
-    } catch (e) {
-      setNotice((e as Error).message || "Image editing failed.");
-    } finally {
-      setEditBusy(false);
+    if (!ctx) {
+      throw new Error("Image processing failed.");
     }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+    bitmap.close();
+    bitmap = null;
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (result) => {
+          if (result) resolve(result);
+          else reject(new Error("Could not convert image to JPEG."));
+        },
+        "image/jpeg",
+        0.95
+      );
+    });
+
+    const form = new FormData();
+    form.append("image", blob, "photo.jpg");
+    form.append("prompt", editPrompt.trim());
+
+    const response = await fetch("/api/edit-image", {
+      method: "POST",
+      body: form,
+    });
+
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      throw new Error(
+        data?.error || `Image editing failed (${response.status}).`
+      );
+    }
+
+    if (!data?.image) {
+      throw new Error("Cloudflare returned no edited image.");
+    }
+
+    setEditImage(data.image);
+  } catch (error) {
+    if (bitmap) bitmap.close();
+
+    setNotice(
+      error instanceof Error
+        ? error.message
+        : "Image editing failed."
+    );
+  } finally {
+    setEditBusy(false);
   }
+}
+
 
   async function analyzeFile() {
     if (!file) return;
