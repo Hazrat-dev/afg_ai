@@ -1,6 +1,16 @@
 export const maxDuration = 60;
 
 export async function POST(req: Request) {
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN;
+
+  if (!accountId || !apiToken) {
+    return Response.json(
+      { error: "Cloudflare API credentials are missing." },
+      { status: 503 }
+    );
+  }
+
   const body = await req.json().catch(() => null);
   const prompt =
     typeof body?.prompt === "string"
@@ -16,38 +26,50 @@ export async function POST(req: Request) {
 
   try {
     const url =
-      `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
-      `?width=768&height=768`;
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}` +
+      `/ai/run/@cf/black-forest-labs/flux-1-schnell`;
 
     const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${apiToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        prompt,
+        steps: 8,
+      }),
       signal: AbortSignal.timeout(55000),
     });
 
-    if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok || !data.success) {
       return Response.json(
-        { error: `Image service error: ${response.status}` },
-        { status: 502 }
+        {
+          error:
+            data?.errors?.[0]?.message ||
+            "Cloudflare image generation failed.",
+        },
+        { status: response.status || 502 }
       );
     }
 
-    const contentType =
-      response.headers.get("content-type") || "image/jpeg";
+    const base64 = data?.result?.image;
 
-    if (!contentType.startsWith("image/")) {
+    if (!base64) {
       return Response.json(
-        { error: "Invalid image response." },
+        { error: "No image returned by Cloudflare." },
         { status: 502 }
       );
     }
-
-    const buffer = Buffer.from(await response.arrayBuffer());
 
     return Response.json({
-      image: `data:${contentType};base64,${buffer.toString("base64")}`,
+      image: `data:image/jpeg;base64,${base64}`,
     });
   } catch {
     return Response.json(
-      { error: "Image service is temporarily unavailable." },
+      { error: "Cloudflare image service is unavailable." },
       { status: 502 }
     );
   }
