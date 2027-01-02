@@ -400,31 +400,7 @@ export default function Page() {
   }
 
   // Select an image for editing
-  function chooseEditImage(f: File | null) {
-    if (!f) {
-      setEditFile(null);
-      setEditPreview("");
-      setEditImage("");
-      return;
-    }
-
-    if (!f.type.startsWith("image/")) {
-      setNotice("Please select a valid image.");
-      return;
-    }
-
-    if (f.size > 8 * 1024 * 1024) {
-      setNotice("Image must be smaller than 8 MB.");
-      return;
-    }
-
-    setEditFile(f);
-    setEditPreview(URL.createObjectURL(f));
-    setEditImage("");
-    setNotice("");
-  }
-
-  // Edit an uploaded image
+  
 async function editImageNow() {
   if (!editFile || !editPrompt.trim() || editBusy) return;
 
@@ -432,22 +408,28 @@ async function editImageNow() {
   setNotice("");
   setEditImage("");
 
-  let bitmap: ImageBitmap | null = null;
-
   try {
-    bitmap = await createImageBitmap(editFile);
+    // باز کردن عکس با روش معمول مرورگر
+    const img = new Image();
+    img.src = editPreview;
 
-    // هر دو بُعد باید کمتر از 512 باشند.
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(
+        new Error("مرورگر نتوانست عکس انتخاب‌شده را باز کند.")
+      );
+    });
+
     const maxDimension = 480;
     const scale = Math.min(
-      maxDimension / bitmap.width,
-      maxDimension / bitmap.height,
+      maxDimension / img.naturalWidth,
+      maxDimension / img.naturalHeight,
       1
     );
 
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.floor(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.floor(bitmap.height * scale));
+    canvas.width = Math.max(1, Math.floor(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.floor(img.naturalHeight * scale));
 
     const ctx = canvas.getContext("2d");
 
@@ -457,10 +439,7 @@ async function editImageNow() {
 
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-
-    bitmap.close();
-    bitmap = null;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
     const blob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
@@ -495,9 +474,8 @@ async function editImageNow() {
     }
 
     setEditImage(data.image);
-  } catch (error) {
-    if (bitmap) bitmap.close();
 
+  } catch (error) {
     setNotice(
       error instanceof Error
         ? error.message
@@ -507,35 +485,6 @@ async function editImageNow() {
     setEditBusy(false);
   }
 }
-
-
-  async function analyzeFile() {
-    if (!file) return;
-
-    setFileBusy(true);
-    setNotice("");
-
-    try {
-      const f = new FormData();
-      f.append("file", file);
-
-      const r = await fetch("/api/analyze", {
-        method: "POST",
-        body: f,
-      });
-
-      const d = await r.json();
-
-      if (!r.ok) throw new Error(d.error || "Could not read file");
-
-      setFileText(d.text);
-      setNotice(`${d.name} · ${d.characters} characters`);
-    } catch (e) {
-      setNotice((e as Error).message);
-    } finally {
-      setFileBusy(false);
-    }
-  }
 
   async function webSearch() {
     setSearchBusy(true);
