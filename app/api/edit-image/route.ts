@@ -1,4 +1,5 @@
 export const maxDuration = 60;
+
 export async function POST(req: Request) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const apiToken = process.env.CLOUDFLARE_API_TOKEN;
@@ -13,17 +14,17 @@ export async function POST(req: Request) {
   try {
     const incoming = await req.formData();
 
-    const prompt = String(incoming.get("prompt") || "").trim();
+    const prompt = incoming.get("prompt");
     const image = incoming.get("image");
 
-    if (!prompt) {
+    if (typeof prompt !== "string" || !prompt.trim()) {
       return Response.json(
         { error: "Please enter an editing instruction." },
         { status: 400 }
       );
     }
 
-    if (!(image instanceof File) || !image.type.startsWith("image/")) {
+    if (!(image instanceof File) || image.size === 0) {
       return Response.json(
         { error: "Please upload a valid image." },
         { status: 400 }
@@ -37,18 +38,29 @@ export async function POST(req: Request) {
       );
     }
 
-    // Preserve the original file and its actual format.
-    const form = new FormData();
+    // Read the actual uploaded image bytes.
+    const imageBytes = await image.arrayBuffer();
 
-    form.append("prompt", prompt.slice(0, 2000));
-    form.append(
+    if (!imageBytes.byteLength) {
+      return Response.json(
+        { error: "The uploaded image is empty." },
+        { status: 400 }
+      );
+    }
+
+    // Build the exact multipart format required by Cloudflare.
+    const cloudflareForm = new FormData();
+
+    cloudflareForm.append("prompt", prompt.trim().slice(0, 2000));
+
+    cloudflareForm.append(
       "input_image_0",
-      image,
-      image.name || "input-image"
+      new Blob([imageBytes], { type: "image/jpeg" }),
+      "photo.jpg"
     );
 
-    form.append("width", "1024");
-    form.append("height", "768");
+    cloudflareForm.append("width", "1024");
+    cloudflareForm.append("height", "1024");
 
     const url =
       `https://api.cloudflare.com/client/v4/accounts/${accountId}` +
@@ -59,30 +71,45 @@ export async function POST(req: Request) {
       headers: {
         Authorization: `Bearer ${apiToken}`,
       },
-      body: form,
+      body: cloudflareForm,
       signal: AbortSignal.timeout(55000),
     });
 
-    const data = await response.json().catch(() => ({}));
+    const responseText = await response.text();
 
-    if (!response.ok || !data.success) {
-      console.error("Cloudflare edit error:", data);
+    let data: any;
+
+    try {
+      data = JSON.parse(responseText);
+    } catch {
+      console.error("Cloudflare returned non-JSON response:", responseText);
 
       return Response.json(
-        {
-          error:
-            data?.errors?.[0]?.message ||
-            "Cloudflare image editing failed.",
-        },
+        { error: "Cloudflare returned an invalid response." },
+        { status: 502 }
+      );
+    }
+
+    if (!response.ok || data?.success !== true) {
+      console.error("Cloudflare image editing error:", data);
+
+      const errorMessage =
+        data?.errors?.map((e: any) => e.message).filter(Boolean).join("; ") ||
+        "Cloudflare image editing failed.";
+
+      return Response.json(
+        { error: errorMessage },
         { status: response.status || 502 }
       );
     }
 
     const base64 = data?.result?.image;
 
-    if (!base64) {
+    if (typeof base64 !== "string" || !base64.length) {
+      console.error("Cloudflare returned no image:", data);
+
       return Response.json(
-        { error: "No edited image returned." },
+        { error: "No edited image was returned by Cloudflare." },
         { status: 502 }
       );
     }
@@ -94,7 +121,12 @@ export async function POST(req: Request) {
     console.error("Image editing error:", error);
 
     return Response.json(
-      { error: "Image editing service is unavailable." },
+      {
+        error:
+          error instanceof Error
+            ? error.message
+            : "Image editing service is unavailable.",
+      },
       { status: 502 }
     );
   }
