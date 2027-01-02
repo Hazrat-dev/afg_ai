@@ -152,7 +152,6 @@ export default function Page() {
   const [image, setImage] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
 
-  // Image editing states
   const [imageMode, setImageMode] = useState<"generate" | "edit">("generate");
   const [editPrompt, setEditPrompt] = useState("");
   const [editFile, setEditFile] = useState<File | null>(null);
@@ -374,7 +373,6 @@ export default function Page() {
     }
   }
 
-  // Generate a new image
   async function makeImage() {
     setImageBusy(true);
     setNotice("");
@@ -400,91 +398,166 @@ export default function Page() {
   }
 
   // Select an image for editing
-  
-async function editImageNow() {
-  if (!editFile || !editPrompt.trim() || editBusy) return;
+  function chooseEditImage(selectedFile: File | null) {
+    setNotice("");
+    setEditImage("");
 
-  setEditBusy(true);
-  setNotice("");
-  setEditImage("");
-
-  try {
-    // باز کردن عکس با روش معمول مرورگر
-    const img = new Image();
-    img.src = editPreview;
-
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(
-        new Error("مرورگر نتوانست عکس انتخاب‌شده را باز کند.")
-      );
-    });
-
-    const maxDimension = 480;
-    const scale = Math.min(
-      maxDimension / img.naturalWidth,
-      maxDimension / img.naturalHeight,
-      1
-    );
-
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.floor(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.floor(img.naturalHeight * scale));
-
-    const ctx = canvas.getContext("2d");
-
-    if (!ctx) {
-      throw new Error("Image processing failed.");
+    if (!selectedFile) {
+      setEditFile(null);
+      setEditPreview("");
+      return;
     }
 
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (result) => {
-          if (result) resolve(result);
-          else reject(new Error("Could not convert image to JPEG."));
-        },
-        "image/jpeg",
-        0.95
-      );
-    });
-
-    const form = new FormData();
-    form.append("image", blob, "photo.jpg");
-    form.append("prompt", editPrompt.trim());
-
-    const response = await fetch("/api/edit-image", {
-      method: "POST",
-      body: form,
-    });
-
-    const data = await response.json().catch(() => null);
-
-    if (!response.ok) {
-      throw new Error(
-        data?.error || `Image editing failed (${response.status}).`
-      );
+    if (!selectedFile.type.startsWith("image/")) {
+      setNotice("Please select a valid image.");
+      setEditFile(null);
+      setEditPreview("");
+      return;
     }
 
-    if (!data?.image) {
-      throw new Error("Cloudflare returned no edited image.");
+    if (selectedFile.size > 8 * 1024 * 1024) {
+      setNotice("Image must be smaller than 8 MB.");
+      setEditFile(null);
+      setEditPreview("");
+      return;
     }
 
-    setEditImage(data.image);
+    const reader = new FileReader();
 
-  } catch (error) {
-    setNotice(
-      error instanceof Error
-        ? error.message
-        : "Image editing failed."
-    );
-  } finally {
-    setEditBusy(false);
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setEditFile(selectedFile);
+        setEditPreview(reader.result);
+      } else {
+        setNotice("Could not read the selected image.");
+      }
+    };
+
+    reader.onerror = () => {
+      setNotice("Could not read the selected image.");
+      setEditFile(null);
+      setEditPreview("");
+    };
+
+    reader.readAsDataURL(selectedFile);
   }
-}
+
+  async function editImageNow() {
+    if (!editFile || !editPrompt.trim() || editBusy) return;
+
+    setEditBusy(true);
+    setNotice("");
+    setEditImage("");
+
+    try {
+      const img = new Image();
+      img.src = editPreview;
+
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () =>
+          reject(new Error("مرورگر نتوانست عکس انتخاب‌شده را باز کند."));
+      });
+
+      const maxDimension = 480;
+      const scale = Math.min(
+        maxDimension / img.naturalWidth,
+        maxDimension / img.naturalHeight,
+        1
+      );
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.floor(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.floor(img.naturalHeight * scale));
+
+      const ctx = canvas.getContext("2d");
+
+      if (!ctx) {
+        throw new Error("Image processing failed.");
+      }
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (result) => {
+            if (result) resolve(result);
+            else reject(new Error("Could not convert image to JPEG."));
+          },
+          "image/jpeg",
+          0.95
+        );
+      });
+
+      const form = new FormData();
+      form.append("image", blob, "photo.jpg");
+      form.append("prompt", editPrompt.trim());
+
+      const response = await fetch("/api/edit-image", {
+        method: "POST",
+        body: form,
+      });
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(
+          data?.error || `Image editing failed (${response.status}).`
+        );
+      }
+
+      if (!data?.image) {
+        throw new Error("Cloudflare returned no edited image.");
+      }
+
+      setEditImage(data.image);
+    } catch (error) {
+      setNotice(
+        error instanceof Error ? error.message : "Image editing failed."
+      );
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  // Analyze uploaded file
+  async function analyzeFile() {
+    if (!file || fileBusy) return;
+
+    setFileBusy(true);
+    setNotice("");
+    setFileText("");
+
+    try {
+      const form = new FormData();
+      form.append("file", file);
+
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        body: form,
+      });
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(data?.error || "Could not analyze file.");
+      }
+
+      if (!data?.text) {
+        throw new Error("No text was extracted from the file.");
+      }
+
+      setFileText(data.text);
+    } catch (error) {
+      setNotice(
+        error instanceof Error ? error.message : "File analysis failed."
+      );
+    } finally {
+      setFileBusy(false);
+    }
+  }
 
   async function webSearch() {
     setSearchBusy(true);
