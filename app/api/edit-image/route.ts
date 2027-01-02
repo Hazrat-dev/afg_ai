@@ -1,5 +1,4 @@
 export const maxDuration = 60;
-
 export async function POST(req: Request) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const apiToken = process.env.CLOUDFLARE_API_TOKEN;
