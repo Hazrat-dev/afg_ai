@@ -1,3 +1,4 @@
+here
 export const maxDuration = 60;
 
 export async function POST(req: Request) {
@@ -38,15 +39,14 @@ export async function POST(req: Request) {
       );
     }
 
+    // Preserve the original file and its actual format.
     const form = new FormData();
 
     form.append("prompt", prompt.slice(0, 2000));
     form.append(
       "input_image_0",
-      new Blob([await image.arrayBuffer()], {
-        type: image.type,
-      }),
-      "input.jpg"
+      image,
+      image.name || "input-image"
     );
 
     form.append("width", "1024");
